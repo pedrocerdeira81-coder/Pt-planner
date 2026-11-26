@@ -402,7 +402,7 @@ var PT = (function () {
     if (!session) return false;
     if (isYes(session.removed) || isYes(session.hidden)) return false;
     if (session.disposition && session.disposition !== 'kept') return false;
-    if (session.status === 'free') return false;
+    if (sessionIsFree(session)) return false;
     return true;
   }
   function sessionCounts(session, client, allClients) {
@@ -547,20 +547,24 @@ var PT = (function () {
     return out;
   }
   function reportSessionKind(session, now) {
-    if (session && (session.status === 'free' || titleHasFree(session.title))) return { kind: 'free', label: 'Free · not counted' };
+    if (sessionIsFree(session)) return { kind: 'free', label: 'Free · not counted' };
+    if (noteSaysGiveBack(session && session.note)) return { kind: 'giveback', label: 'Charged · give back' };
     if (sessionHasEnded(session, now)) return { kind: 'finished', label: 'Charged · finished' };
     return { kind: 'booked', label: 'Booked' };
   }
   function reportClientDetail(client, sessions, allClients, range, now) {
     var list = sessionsForClient(client, sessions, allClients || [client]);
-    var rows = [], i, s, kind, finished = 0, free = 0;
+    var rows = [], i, s, kind, finished = 0, free = 0, giveBack = 0;
     for (i = 0; i < list.length; i++) {
       s = list[i];
       if (range && !inPeriod(s.date, range)) continue;
       if (!sessionHasEnded(s, now)) continue;
       kind = reportSessionKind(s, now);
       if (kind.kind === 'free') free++;
-      else finished++;
+      else {
+        finished++;
+        if (kind.kind === 'giveback') giveBack++;
+      }
       rows.push({
         eventId: String(s.eventId || ''),
         date: s.date ? String(s.date).slice(0, 10) : '',
@@ -568,6 +572,7 @@ var PT = (function () {
         end: s.end || '',
         allDay: isYes(s.allDay),
         title: s.title || '',
+        note: s.note || '',
         kind: kind.kind,
         label: kind.label
       });
@@ -577,8 +582,19 @@ var PT = (function () {
       name: client ? client.name : '',
       finished: finished,
       free: free,
+      giveBack: giveBack,
       sessions: rows
     };
+  }
+  function reportPeriodCounts(clients, sessions, range, now) {
+    var charged = 0, free = 0, giveBack = 0, i, row, list = clients || [];
+    for (i = 0; i < list.length; i++) {
+      row = reportClientDetail(list[i], sessions, list, range, now);
+      charged += row.finished;
+      free += row.free;
+      giveBack += row.giveBack;
+    }
+    return { charged: charged, free: free, giveBack: giveBack };
   }
   function packageReady(pkg) {
     return !!(pkg && String(pkg.sessions) !== '' && Number(pkg.sessions) > 0);
@@ -933,8 +949,31 @@ var PT = (function () {
     if (!found) throw new Error('That client is not in the planner.');
     return next;
   }
+  function hasFreeWord(text) {
+    var n = collapseSpace(text).toLowerCase();
+    if (!n) return false;
+    var parts = n.split(/[^a-z0-9]+/), i;
+    for (i = 0; i < parts.length; i++) {
+      if (parts[i] === 'free' && parts[i - 1] !== 'not') return true;
+    }
+    return false;
+  }
   function titleHasFree(title) {
-    return /\bfree\b/i.test(collapseSpace(title));
+    return hasFreeWord(title);
+  }
+  function noteSaysFree(note) {
+    return hasFreeWord(note);
+  }
+  function noteSaysGiveBack(note) {
+    var n = collapseSpace(note).toLowerCase();
+    if (!n) return false;
+    return /give(?:\s+this\s+session)?\s+back/.test(n);
+  }
+  function sessionIsFree(session) {
+    if (!session) return false;
+    if (session.status === 'free') return true;
+    if (titleHasFree(session.title)) return true;
+    return noteSaysFree(session.note);
   }
   function parseTitle(title) {
     var trimmed = collapseSpace(title).replace(/[\s.。,!?;:'"’”‘…)\]}…\-–—|]+$/g, '').trim();
@@ -960,14 +999,14 @@ var PT = (function () {
   function guessStatus(note) {
     var n = collapseSpace(note).toLowerCase();
     if (!n) return 'normal';
-    if (/free|compensar|make[\s-]?up|cortesia|gr[aá]tis|gratis/.test(n)) return 'free';
-    if (/charged|late[\s-]?cancel|no[\s-]?show|cobra[dn]/.test(n)) return 'charged';
+    if (noteSaysFree(n) || /compensar|make[\s-]?up|cortesia|gr[aá]tis|gratis/.test(n)) return 'free';
+    if (/charged|charges|late[\s-]?cancel|no[\s-]?show|cobra[dn]/.test(n)) return 'charged';
     return 'normal';
   }
   function isFlaggedNote(note) {
     var n = collapseSpace(note).toLowerCase();
     if (!n) return false;
-    return /charged|free|compensar|n[aã]o tem|nao tem|no sessions|late[\s-]?cancel|no[\s-]?show|make[\s-]?up|cortesia|gr[aá]tis|gratis/.test(n);
+    return /charged|charges|free|compensar|n[aã]o tem|nao tem|no sessions|late[\s-]?cancel|no[\s-]?show|make[\s-]?up|cortesia|gr[aá]tis|gratis/.test(n);
   }
   function isBuiltinIgnore(key) {
     return !!BUILTIN_IGNORE[key];
@@ -1176,7 +1215,7 @@ var PT = (function () {
     for (i = 0; i < list.length; i++) {
       s = list[i];
       if (!s || s.disposition !== 'kept' || isYes(s.hidden) || isYes(s.removed)) continue;
-      if (s.status === 'free') continue;
+      if (sessionIsFree(s)) continue;
       if (!s.date || s.date < cutoff) continue;
       created = String(s.createdAt || '').slice(0, 10);
       if (created !== today && created !== cutoff) continue;
@@ -1192,7 +1231,7 @@ var PT = (function () {
       s = sessions[i];
       created = String(s.createdAt || '').slice(0, 10);
       if (created !== today) continue;
-      if (s.status === 'free') continue;
+      if (sessionIsFree(s)) continue;
       if (s.date && s.date < cutoff) n++;
     }
     return n;
@@ -1471,6 +1510,10 @@ var PT = (function () {
     commissionEstimate: commissionEstimate,
     sessionsForClient: sessionsForClient,
     reportClientDetail: reportClientDetail,
+    reportPeriodCounts: reportPeriodCounts,
+    noteSaysFree: noteSaysFree,
+    noteSaysGiveBack: noteSaysGiveBack,
+    sessionIsFree: sessionIsFree,
     currentRemaining: currentRemaining,
     renewPackage: renewPackage,
     updateCurrentPackage: updateCurrentPackage,

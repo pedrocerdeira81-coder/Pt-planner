@@ -172,7 +172,7 @@ button.report-client {
 .report-line .tag { margin-top: 0; }
 .tag.free { background: var(--blue-soft); color: var(--blue); }
 .tag.booked { background: #e7eef5; color: #3d5a73; }
-.tag.charged, .pill.low { background: var(--amber-soft); color: var(--amber); }
+.tag.charged, .tag.giveback, .pill.low { background: var(--amber-soft); color: var(--amber); }
 .pill.out { background: var(--red-soft); color: var(--red); }
 .client {
   display: block;
@@ -632,8 +632,8 @@ a { color: var(--green); }
     lead += '<p class="sub" style="margin:12px 0">' + esc(state.lastSync ? ('Last check ' + state.lastSync) : 'Not checked yet') + (state.source && state.source.id ? (' · sheet ' + state.source.id) : '') + '</p>';
     lead += payStats(pay);
     lead += '<button type="button" class="primary" data-act="sync">Update from Calendar</button>';
-    var todayFinished = todays.filter(function (s) { return s.status !== 'free' && sessionEnded(s); }).length;
-    var todayBooked = todays.filter(function (s) { return s.status !== 'free' && !sessionEnded(s); }).length;
+    var todayFinished = todays.filter(function (s) { return !PT.sessionIsFree(s) && sessionEnded(s); }).length;
+    var todayBooked = todays.filter(function (s) { return !PT.sessionIsFree(s) && !sessionEnded(s); }).length;
     var todayBlock = '<h2>Today <span class="meta">' + todayFinished + ' finished' + (todayBooked ? (' · ' + todayBooked + ' booked') : '') + '</span></h2>';
     if (!todays.length) todayBlock += '<div class="card empty">Nothing on the calendar today.</div>';
     todays.forEach(function (s) { todayBlock += sessionButton(s); });
@@ -768,14 +768,15 @@ a { color: var(--green); }
       : '';
     body += '<div class="card"><div class="pair"><div style="flex:1"><label>From</label><input data-field="report-start" type="date" value="' + esc(range.start) + '"></div><div style="flex:1"><label>To</label><input data-field="report-end" type="date" value="' + esc(range.end) + '"></div></div>' +
       '<p class="meta">Opens from the saved start through today. A change stays for this visit only and does not change the saved period.</p>' + hint + '</div>';
-    body += '<div class="report-layout"><div class="report-summary"><div class="card" style="margin-top:12px"><div class="meta">Sessions in these dates</div><div class="hero-num" style="font-size:48px;margin-top:6px">' + (pay.done || []).length + '</div>' +
-      '<p class="meta">' + (pay.done || []).length + ' finished. Free sessions are not counted.</p>' +
+    var counts = PT.reportPeriodCounts(state.clients, state.sessions, period, viewClock());
+    body += '<div class="report-layout"><div class="report-summary"><div class="card" style="margin-top:12px"><div class="meta">Sessions in these dates</div><div class="hero-num" style="font-size:48px;margin-top:6px">' + counts.charged + '</div>' +
+      '<p class="meta">' + counts.charged + ' charged · ' + counts.free + ' free · ' + counts.giveBack + ' to give back</p>' +
       payStats(pay, 'report') +
       '<p class="meta">Net ' + esc(moneyExact(pay.est.netRevenue)) + ' after ' + esc(String(Math.round(pay.est.netFactor * 100) / 100)) + '%. Quota ' + esc(moneyExact(pay.est.quota)) + ' comes off. Commission revenue ' + esc(moneyExact(pay.est.commRevenue)) + '. Charges ' + esc(money(pay.chargeTotal)) + (pay.est.includeCharges ? ' are in the commission.' : ' stay out of the commission.') + '</p></div>';
     body += '</div><div class="report-people">';
     var rows = (state.clients || []).map(function (c) {
       var detail = PT.reportClientDetail(c, state.sessions, state.clients, period, viewClock());
-      return { id: c.id, name: c.name, finished: detail.finished, free: detail.free, detail: detail };
+      return { id: c.id, name: c.name, finished: detail.finished, free: detail.free, giveBack: detail.giveBack, detail: detail };
     }).filter(function (r) { return r.finished || r.free; }).sort(function (a, b) { return b.finished - a.finished; });
     body += '<h2>By client</h2>';
     if (!rows.length) body += '<div class="card empty">No sessions in these dates.</div>';
@@ -785,10 +786,9 @@ a { color: var(--green); }
         var open = String(ui.reportClientId || '') === String(r.id);
         body += '<div class="report-slot' + (open ? ' is-open' : '') + '"><button type="button" class="card report-client" data-act="report-client" data-id="' + esc(r.id) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
           '<div class="spread"><b>' + esc(r.name) + '</b><b>' + r.finished + '</b></div>' +
-          '<div class="meta">' + r.finished + ' finished</div>' +
-          (r.free ? '<div class="meta">' + r.free + ' free, not counted</div>' : '') + '</button>';
+          '<div class="meta">' + r.finished + ' charged · ' + r.free + ' free' + (r.giveBack ? (' · ' + r.giveBack + ' to give back') : '') + '</div></button>';
         if (open) {
-          body += '<div class="card report-detail"><p class="meta">' + r.detail.finished + ' charged finished, ' + r.detail.free + ' free.</p>';
+          body += '<div class="card report-detail"><p class="meta">' + r.detail.finished + ' charged, ' + r.detail.free + ' free' + (r.detail.giveBack ? (', ' + r.detail.giveBack + ' to give back') : '') + '.</p>';
           r.detail.sessions.forEach(function (s) {
             var when = prettyDate(s.date) || s.date || '';
             if (s.allDay || s.start) when += ' · ' + prettyTime(s.start, s.allDay);

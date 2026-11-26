@@ -466,6 +466,50 @@ test('a report client list shows finished charged and finished free sessions onl
   assert.equal(PT.packageUsed(person, sessions, PT.currentPackage(person.packages), [person], now), 1);
 });
 
+test('a free description does not count, and give back stays charged', () => {
+  assert.equal(PT.noteSaysFree('Free'), true);
+  assert.equal(PT.noteSaysFree('Free session'), true);
+  assert.equal(PT.noteSaysFree('Free to compensate the charged session'), true);
+  assert.equal(PT.noteSaysFree('not free'), false);
+  assert.equal(PT.noteSaysFree('freedom of schedule'), false);
+  assert.equal(PT.parseTitle('Omar not free PT').free, false);
+  assert.equal(PT.noteSaysGiveBack('Charges, give this session back'), true);
+  assert.equal(PT.noteSaysGiveBack('Charged give back'), true);
+  assert.equal(PT.noteSaysGiveBack('Charged, still in AD give back the session'), true);
+  assert.equal(PT.noteSaysGiveBack('Charged session'), false);
+  assert.equal(PT.guessStatus('not free'), 'normal');
+  assert.equal(PT.guessStatus('Free to compensate the charged session'), 'free');
+  assert.equal(PT.guessStatus('Charges, give this session back'), 'charged');
+  const person = client({ id: 'omar', name: 'Omar', packageSessions: '12', packageValue: '4800', startDate: '2026-10-30' });
+  const now = { today: '2026-11-11', time: '18:00' };
+  const range = { start: '2026-10-30', end: '2026-11-28' };
+  const sessions = [
+    { eventId: 'done', clientName: 'Omar', title: 'Omar PT', date: '2026-11-05', start: '12:00', end: '13:00', status: 'normal', note: '', disposition: 'kept' },
+    { eventId: 'back', clientName: 'Omar', title: 'Omar PT', date: '2026-11-06', start: '12:00', end: '13:00', status: 'charged', note: 'Charged, still in AD give back the session', disposition: 'kept' },
+    { eventId: 'desc-free', clientName: 'Omar', title: 'Omar PT', date: '2026-11-07', start: '09:00', end: '10:00', status: 'normal', note: 'Free to compensate the charged session', disposition: 'kept' },
+    { eventId: 'not-free', clientName: 'Omar', title: 'Omar PT', date: '2026-11-08', start: '09:00', end: '10:00', status: 'normal', note: 'not free', disposition: 'kept' },
+    { eventId: 'later-back', clientName: 'Omar', title: 'Omar PT', date: '2026-11-19', start: '12:00', end: '13:00', status: 'charged', note: 'give this session back', disposition: 'kept' }
+  ];
+  const detail = PT.reportClientDetail(person, sessions, [person], range, now);
+  assert.deepEqual(detail.sessions.map((s) => s.eventId), ['done', 'back', 'desc-free', 'not-free']);
+  assert.equal(detail.sessions[1].label, 'Charged · give back');
+  assert.equal(detail.sessions[2].label, 'Free · not counted');
+  assert.equal(detail.sessions[3].label, 'Charged · finished');
+  assert.equal(detail.finished, 3);
+  assert.equal(detail.free, 1);
+  assert.equal(detail.giveBack, 1);
+  const totals = PT.reportPeriodCounts([person], sessions, range, now);
+  assert.equal(totals.charged, 3);
+  assert.equal(totals.free, 1);
+  assert.equal(totals.giveBack, 1);
+  assert.equal(PT.packageUsed(person, sessions, PT.currentPackage(person.packages), [person], now), 3);
+  const done = PT.periodFinished([person], sessions, range, now);
+  assert.equal(done.map((s) => s.eventId).join(','), 'done,back,not-free');
+  assert.equal(PT.periodSessionRevenue([person], done, range, now), 1200);
+  assert.equal(PT.periodBillable([person], sessions, range, now).some((s) => s.eventId === 'desc-free'), false);
+  assert.equal(PT.periodBillable([person], sessions, range, now).some((s) => s.eventId === 'later-back'), true);
+});
+
 test('a recurring series keeps every occurrence and replaces the old shared id', () => {
   const series = 'larissa@google.com';
   const nov2 = series + '@20261102T030000Z';
